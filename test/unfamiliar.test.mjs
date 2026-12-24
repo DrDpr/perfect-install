@@ -121,3 +121,23 @@ test('the header bar follows the window width and never wraps', () => {
   const drawn = ['', '  ' + hud(80), 'ok'];
   assert.deepEqual([rows(drawn, 80), rows(drawn, 50)], [3, 4]);
 });
+
+test('a Tauri app whose package.json is at the top of the repo', async () => {
+  const d = repo({ 'package.json': { scripts: { tauri: 'tauri' }, devDependencies: { '@tauri-apps/cli': '2' } }, 'package-lock.json': {}, 'Cargo.toml': '[workspace]\nmembers = ["app/src-tauri"]\n',
+    'app/index.html': '', 'app/src-tauri/tauri.conf.json': { productName: 'x', version: '1' }, 'app/src-tauri/Cargo.toml': '[package]\nname = "x"\n' });
+  const { default: recipe } = await import('../lib/recipes/tauri-windows.mjs');
+  const ctx = recipe.resolve(path.join(d, 'app'), null, d);
+  assert.equal(ctx.appDir, d);
+  assert.deepEqual([recipe.packages(ctx).command, recipe.packages(ctx).cwd], ['npm.cmd ci --no-audit --no-fund', d]);
+  const at = (...p) => path.join(d, ...p, 'release', 'bundle', 'nsis');
+  assert.ok(recipe.installs(ctx).runs[0].startsWith(at('target')), 'a Rust workspace builds at its top');
+  fs.mkdirSync(at('target'), { recursive: true }); fs.writeFileSync(path.join(at('target'), 'x-setup.exe'), '');
+  assert.ok(recipe.artifact(ctx));
+  fs.mkdirSync(path.join(d, '.cargo')); fs.writeFileSync(path.join(d, '.cargo', 'config.toml'), '[build]\ntarget-dir = "app/out"\n');
+  assert.ok(recipe.installs(ctx).runs[0].startsWith(at('app', 'out')), 'or where .cargo/config.toml says');
+});
+test('a package.json further up that has nothing to do with Tauri is left alone', async () => {
+  const d = repo({ 'package.json': { devDependencies: { eslint: '9' } }, 'app/src-tauri/tauri.conf.json': {}, 'app/src-tauri/Cargo.toml': '' });
+  const { default: recipe } = await import('../lib/recipes/tauri-windows.mjs');
+  assert.equal(recipe.resolve(path.join(d, 'app'), null, d).appDir, path.join(d, 'app'));
+});
