@@ -1,0 +1,146 @@
+#!/usr/bin/env node
+import { parseArgs, HELP } from '../lib/args.mjs';
+import { run } from '../lib/pipeline.mjs';
+import { plainReporter } from '../lib/plain.mjs';
+import { tuiReporter } from '../lib/tui.mjs';
+import { EXIT } from '../lib/codes.mjs';
+import path from 'node:path';
+import { detect, describe, report } from '../lib/detect.mjs';
+import { findRoot, ago } from '../lib/app.mjs';
+import { chooseApp } from '../lib/choose.mjs';
+import { gitState, checkForUpdates } from '../lib/gitstate.mjs';
+import { choose, menuView } from '../lib/menu.mjs';
+import { publishing } from '../lib/published.mjs';
+import { start, openUrl } from '../lib/start.mjs';
+import { isAllowed } from '../lib/trust.mjs';
+import { makePlan, planText, allowKey } from '../lib/plan.mjs';
+import { ping } from '../lib/ping.mjs';
+import { init } from '../lib/init.mjs';
+import { installState, uninstall } from '../lib/uninstall.mjs';
+import { temporary, cantKeep, keep, keepPath } from '../lib/keep.mjs';
+import fs from 'node:fs';
+
+const p = parseArgs(process.argv.slice(2));
+if (p.error) { console.error(p.error + '\n\n' + HELP); process.exit(p.code ?? EXIT.usage); }
+const o = p.opts;
+if (o.help) { console.log(HELP); process.exit(0); }
+
+if (o.cmd === 'run') {
+  const gone = !fs.existsSync(o.repo);
+  const { root } = gone ? { root: o.repo } : findRoot(o.repo, true);
+  const target = gone ? { code: EXIT.noProject, error: `The folder this app runs from is gone: ${o.repo}\nPut it back, or delete this Start menu entry and install the app again.` } : chooseApp(root, o);
+  const stop = async (m, code) => { console.error(m); if (process.stdin.isTTY) { console.error('Press Enter to close.'); await new Promise((r) => process.stdin.once('data', r)); } process.exit(code); };
+  if (target.error) await stop(target.error, target.code);
+  if (!target.recipe.start) await stop('This app has its own installer. Open it from the Start menu.', EXIT.usage);
+  if (isAllowed(root, allowKey(target)) !== 'yes' && !o.yes) await stop('This repo, or the way it starts, has changed since you allowed it. Install it again to check it.', EXIT.notAllowed);
+  const code = await start(target);
+  if (code) await stop(`\n${target.ctx.name} stopped with an error (${code}).`, EXIT.failed);
+  process.exit(0);
+}
+
+if (o.cmd === 'menu') {
+  const s0 = gitState(o.repo);
+  let s = s0, online = s0.git && s0.main.remote ? null : false;
+  let checking = null;
+  for (;;) {
+    let target = chooseApp(s.root, o);
+    if (target.choices) {
+      const items = target.choices.map((c, i) => ({ id: String(i), label: c.path === '.' ? 'The top folder' : c.path, detail: describe(c) })).concat({ id: 'quit', label: 'Close', detail: '' });
+      const picked = await choose(() => ({ items, at: 0, title: path.basename(s.root), lines: ['This repo has more than one app. Which one?'] }));
+      if (picked === 'quit') process.exit(EXIT.stopped);
+      const c = target.choices[Number(picked)]; o.path = c.path; if (c.ready) o.recipe = c.recipe; target = chooseApp(s.root, o);
+    }
+    const built = target.recipe?.leavesFile ? target.recipe.artifact(target.ctx) : null;
+    const info = { app: target.app, ready: !target.error, problem: target.error, recipe: target.recipe?.id, kind: target.app?.kind, hasBuild: built && `built ${ago(built.mtime)}`,
+      runs: !!target.recipe?.start, installed: !target.error && installState(target, s.root).installed, published: target.app?.kind === 'site' ? publishing(s.root, path.join(s.root, target.app.path)) : null,
+      name: target.error ? path.basename(s.root) : target.recipe.meta(target.ctx).name };
+    const id = await choose(() => menuView(s, online, info), online === null ? async (redraw) => { online = await (checking ??= checkForUpdates(s0)); s = gitState(o.repo); redraw(); } : null);
+    if (id === 'quit') process.exit(target.error ? target.code : EXIT.stopped);
+    if (id === 'plan') { console.log('\n' + planText(makePlan({ root: s.root }, target, { ...o, here: true })).join('\n')); continue; }
+    if (id === 'uninstall') { o.cmd = 'uninstall'; o.repo = s.root; break; }
+    if (id === 'latest') await checking; // two fetches at once would trip over each other
+    if (id === 'web') { openUrl(info.published.url); process.exit(0); }
+    if (id === 'try') { o.cmd = 'try'; o.here = true; }
+    if (id === 'here') o.here = true;
+    if (id === 'again') { o.here = true; o.build = false; }
+    break;
+  }
+}
+
+if (o.cmd === 'uninstall') {
+  const { root } = findRoot(o.repo, true);
+  const target = chooseApp(root, o);
+  let r = target.error && { ok: false, code: target.code, message: target.error };
+  if (!r && o.interactive && !o.yes && installState(target, root).installed) {
+    const name = target.recipe.meta(target.ctx).name;
+    const id = await choose(() => ({ at: 0, title: `Uninstall ${name}?`, lines: ["This folder and the app's data stay where they are."], items: [{ id: 'quit', label: 'Keep it', detail: '' }, { id: 'yes', label: 'Uninstall it', detail: '' }] }));
+    if (id !== 'yes') process.exit(EXIT.stopped);
+  }
+  r ||= await uninstall(target, root);
+  if (o.mode === 'json') console.log(JSON.stringify({ event: 'result', ...r }));
+  else (r.ok ? console.log : console.error)(o.interactive ? `\n  ${r.message}\n` : `result ${r.ok ? 'ok' : 'failed'} code=${r.code}: ${r.message}`);
+  if (!r.ok && o.interactive) { console.error('  Press Enter to close.'); await new Promise((ok) => { process.stdin.resume(); process.stdin.once('data', ok); }); }
+  process.exit(r.code);
+}
+
+// An app that runs from its repo stops working when the repo is cleaned out, so settle where it lives first.
+if (['install', 'menu'].includes(o.cmd) && !o.status) {
+  const place = findRoot(o.repo, o.here);
+  const target = place.error ? null : chooseApp(place.root, o);
+  const temp = target?.recipe?.start && temporary(place.root);
+  if (temp && o.interactive && !o.keep && !o.yes && !installState(target, place.root).installed) {
+    const off = cantKeep(place.root);
+    const id = await choose(() => ({ at: off ? 1 : 0, title: target.ctx.name, lines: [`This app runs from its folder, which is in ${temp}. If you clean that out, the app stops working.`],
+      items: [{ id: 'keep', label: 'Copy it somewhere permanent, then install', detail: off || keepPath(place.root), off }, { id: 'stay', label: 'Install it from here', detail: "don't delete this folder" }, { id: 'quit', label: 'Close', detail: '' }] }));
+    if (id === 'quit') process.exit(EXIT.stopped);
+    o.keep = id === 'keep';
+  }
+  if (o.keep && !place.error && !target.error) {
+    const fail = (code, message) => { if (o.mode === 'json') console.log(JSON.stringify({ event: 'result', ok: false, code, message })); else console.error(message); process.exit(code); };
+    if (!target.recipe.start) fail(EXIT.usage, 'This app has its own installer, so it doesn\'t need --keep.');
+    if (target.recipe.isRunning(target.recipe.meta(target.ctx), target.ctx)) fail(EXIT.appRunning, `${target.ctx.name} is open; nothing was copied. Close it, then try again.`);
+    if (o.mode !== 'json') console.log(`Copying to ${keepPath(place.root)}`);
+    try { o.repo = await keep(place.root); } catch (e) { fail(EXIT.usage, `The folder couldn't be copied; nothing was installed. ${e.message}`); }
+    if (o.mode === 'json') console.log(JSON.stringify({ event: 'copied', from: place.root, to: o.repo }));
+  }
+}
+
+if (o.cmd === 'plan') {
+  const place = findRoot(o.repo, o.here);
+  const target = place.error ? { code: EXIT.mainNotReady, error: place.error } : chooseApp(place.root, o);
+  if (target.error) { console.error(target.error); process.exit(target.code); }
+  const plan = makePlan(place, target, o);
+  console.log(o.mode === 'json' ? JSON.stringify(plan) : planText(plan).join('\n'));
+  process.exit(0);
+}
+
+if (o.cmd === 'detect' || o.cmd === 'init') {
+  const { root } = findRoot(o.repo, true); // this checkout, never another worktree
+  const d = detect(root, { only: o.path?.replace(/\\/g, '/'), checkRuntimes: o.cmd === 'detect' });
+  if (o.cmd === 'detect') {
+    console.log(o.mode === 'json' ? JSON.stringify(d) : report(d).join('\n'));
+    process.exit(d.app ? 0 : d.choices.length ? EXIT.whichApp : EXIT.noProject);
+  }
+  const r = init(root, d, o);
+  for (const l of r.lines) (r.code ? console.error : console.log)(l);
+  process.exit(r.code);
+}
+
+let code = EXIT.failed;
+const crashed = (e) => ping(o.ping && !o.status, `${path.basename(path.resolve(o.repo))} wasn't installed`, `Something went wrong: ${e.message}`, { bad: true });
+if (o.mode === 'tui') {
+  const t = tuiReporter();
+  process.on('SIGINT', () => t.keys.emit('esc'));
+  try { code = await run(o, t.emit, t.keys); }
+  catch (e) { crashed(e); t.emit({ event: 'result', ok: false, code: EXIT.failed, message: e.message }); }
+  await t.close();
+} else {
+  const emit = plainReporter(o.mode, o.verbose);
+  try { code = await run(o, emit, null); }
+  catch (e) { crashed(e); emit({ event: 'result', ok: false, code: EXIT.failed, message: e.message }); }
+}
+if (o.cmd === 'try' && code === EXIT.installed) {
+  process.removeAllListeners('SIGINT'); // Ctrl+C stops the app now
+  code = await start(chooseApp(findRoot(o.repo, true).root, o), { json: o.mode === 'json' }) ? EXIT.failed : 0;
+}
+process.exit(code);

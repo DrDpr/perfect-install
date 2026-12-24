@@ -1,0 +1,14 @@
+{
+  "name": "perfect-install",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Installs an app from its repo.",
+  "type": "module",
+  "bin": { "pfi": "./bin/pfi.mjs" },
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "demo": "node test/demo.mjs"
+  }
+}

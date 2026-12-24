@@ -1,0 +1,87 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    # Only here, so forks and copies don't use up their own build minutes.
+    if: github.repository == 'DrDpr/perfect-install'
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [18, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm test
+
+  # The README's steps on a PC that has never seen pfi: get it, install an app, open it, remove it.
+  fresh-pc:
+    if: github.repository == 'DrDpr/perfect-install'
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm link
+      - run: git clone --depth 1 https://github.com/11ty/eleventy-base-blog ${{ runner.temp }}/../blog
+      - name: Install, open and remove an app
+        working-directory: ${{ runner.temp }}/../blog
+        env:
+          PFI_NO_OPEN: '1'
+        run: |
+          pfi detect --plain
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pfi install --yes --plain --no-ping
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $entry = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\perfect-install\eleventy-base-blog.lnk"
+          if (-not (Test-Path $entry)) { throw "No Start menu entry at $entry" }
+          $app = Start-Process cmd -ArgumentList '/c pfi run --plain > run.log 2>&1' -PassThru -WindowStyle Hidden
+          $url = $null
+          foreach ($i in 1..30) {
+            Start-Sleep 1
+            $url = (Select-String -Path run.log -Pattern 'http://127\.0\.0\.1:\d+/' -ErrorAction SilentlyContinue | Select-Object -First 1).Matches.Value
+            if ($url) { break }
+          }
+          Get-Content run.log
+          if (-not $url) { throw 'The app never gave its address' }
+          $page = Invoke-WebRequest $url
+          if ($page.StatusCode -ne 200) { throw "The page answered $($page.StatusCode)" }
+          taskkill /T /F /PID $app.Id
+          Start-Sleep 2
+          pfi uninstall --plain --no-ping
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (Test-Path $entry) { throw 'The Start menu entry is still there' }
+
+  # A tag like v0.1.0 becomes a release, with that version's notes from CHANGELOG.md.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v') && github.repository == 'DrDpr/perfect-install'
+    needs: [test, fresh-pc]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          test "v$(node -p "require('./package.json').version")" = "$TAG" || { echo "package.json doesn't say $TAG"; exit 1; }
+          awk -v v="${TAG#v}" '$0 ~ "^## " { on = ($2 == v); next } on' CHANGELOG.md > notes.md
+          grep -q . notes.md || { echo "CHANGELOG.md has nothing for $TAG"; exit 1; }
+          gh release create "$TAG" --title "$TAG" --notes-file notes.md
