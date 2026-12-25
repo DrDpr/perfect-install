@@ -67,6 +67,16 @@ These are clues from the files, not a guarantee. It doesn't start a second serve
 
 If a build fails, the message says where the full log is.
 
+## Your apps
+
+`pfi list` shows the apps you installed with `pfi`, the latest first. Choosing one opens its menu, where you can reinstall it or see its past installs. Running `pfi` in your home folder, or anywhere that isn't a repo, opens the same list.
+
+The number of new commits compares the installed commit with the main branch, here and on the remote. `pfi` asks each repo's remote when you open the list, and changes no files.
+
+A name works in place of the folder: `pfi install excalidraw`. It can be the app's name, its folder's name, or the start of the app's name if only one app fits.
+
+`pfi` writes a line to `.perfect-install/history.jsonl` in your user folder each time an install ends, and each time you uninstall an app. The file stays on your PC, and you can delete it. An install that stopped before running anything isn't in it. Apps you installed before 0.1.1 are in the list too, without a version or commit until you install them again.
+
 ## Where an app lives
 
 Node and Python apps run from the repo's folder. If that folder is in Downloads or a temporary folder, `pfi` offers to copy it to `Apps` in your user folder and install it from there. The original stays, and installed packages aren't copied, since they are installed again. Without a terminal, use `--keep`.

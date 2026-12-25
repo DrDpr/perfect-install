@@ -27,6 +27,8 @@ npm link
 | Get the latest version of an app you build | `pfi install` |
 | Try a pull request you've checked out | `pfi --here` |
 | Install a repo you just found | `pfi` |
+| See your installed apps and which have new commits | `pfi list` |
+| Get an app's latest version from any folder | `pfi install excalidraw` |
 | Try an app without installing it | `pfi try` |
 | See every command before it runs | `pfi plan` |
 | Let people install your repo with a double-click | `pfi init --portable` |

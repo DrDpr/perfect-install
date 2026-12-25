@@ -17,6 +17,8 @@ If the repo is in Downloads or a temporary folder, a Node or Python app stops wo
 
 `pfi uninstall --json` removes the installed app without asking, so check with the person first. It prints one `result`, and also ends with code 0 if there was nothing to remove.
 
+`pfi list --json` prints one object with the installed `apps`: `name`, `version`, `installed`, `commit`, `new_commits` (`null` if `pfi` can't tell), `status` and `root`, the repo's folder. `pfi install <name> --json` installs the latest version of one of them, from any folder. `pfi history <name> --json` prints its past `installs`, the latest first.
+
 `pfi detect --json` lists what else the app needs, such as a database, under `app.backend`.
 
 ## Exit codes

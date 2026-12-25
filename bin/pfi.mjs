@@ -18,12 +18,67 @@ import { ping } from '../lib/ping.mjs';
 import { init } from '../lib/init.mjs';
 import { installState, uninstall } from '../lib/uninstall.mjs';
 import { temporary, cantKeep, keep, keepPath } from '../lib/keep.mjs';
+import { apps, readHistory, newCommits, listRows, historyLines, lastLog, statusOf, byName, when, recordUninstall } from '../lib/history.mjs';
+import { clean } from '../lib/plan.mjs';
 import fs from 'node:fs';
+import os from 'node:os';
 
 const p = parseArgs(process.argv.slice(2));
 if (p.error) { console.error(p.error + '\n\n' + HELP); process.exit(p.code ?? EXIT.usage); }
 const o = p.opts;
 if (o.help) { console.log(HELP); process.exit(0); }
+
+// An app's name stands for the repo it was installed from.
+if (o.name) {
+  const { app, error } = byName(apps(), o.name);
+  const gone = app && !app.folder && o.cmd !== 'history';
+  if (error || gone) {
+    const message = error || `${app.name} was installed from ${app.root}, and that folder is gone.`;
+    if (o.mode === 'json') console.log(JSON.stringify({ event: 'result', ok: false, code: EXIT.usage, message })); else console.error(message);
+    process.exit(EXIT.usage);
+  }
+  o.repo = app.root; o.path ??= app.path;
+}
+
+const allApps = () => { const list = apps(); return { list, fresh: new Map(list.filter((a) => !a.folder || !a.commit).map((a) => [a, null])) }; };
+// Asks each repo's remote what's new. Nothing is downloaded into the folders.
+const checkAll = ({ list, fresh }, each) => Promise.all(list.filter((a) => !fresh.has(a)).map(async (a) => { fresh.set(a, await newCommits(a)); each?.(); }));
+
+// The list of installed apps. Resolves with the chosen one, or null.
+async function pickApp() {
+  const all = allApps();
+  if (!all.list.length) return null;
+  const shown = all.list.slice(0, Math.max(3, (process.stdout.rows || 30) - 9)), more = all.list.length - shown.length;
+  const view = () => ({ at: 0, title: 'Your apps', lines: ['Choose one to reinstall it, run it, or see its past installs.', ...(more ? [`${more} more: pfi list --plain`] : [])],
+    items: listRows(shown, all.fresh).map(([label, detail], i) => ({ id: String(i), label, detail, off: shown[i].folder ? null : detail })).concat({ id: 'quit', label: 'Close', detail: '' }) });
+  const id = await choose(view, (redraw) => checkAll(all, redraw));
+  return id === 'quit' ? null : shown[Number(id)];
+}
+const noApps = "pfi hasn't installed anything yet. Open a repo's folder and run pfi there.";
+
+if (o.cmd === 'history' || (o.cmd === 'list' && !o.interactive)) {
+  if (o.cmd === 'list') {
+    const all = allApps(); await checkAll(all);
+    if (o.mode === 'json') console.log(JSON.stringify({ apps: all.list.map((a) => ({ name: a.name, version: a.version, installed: a.installed, at: new Date(a.at).toISOString(), commit: a.commit ?? null, new_commits: all.fresh.get(a), status: statusOf(a, all.fresh.get(a)), root: a.root, path: a.path, last_code: a.last?.code ?? null })) }));
+    else if (!all.list.length) console.log(noApps);
+    else listRows(all.list, all.fresh).forEach(([l, d], i) => console.log([l, d].filter(Boolean).join('  ') + `\n  ${clean(all.list[i].root)}`));
+    process.exit(0);
+  }
+  const every = readHistory();
+  let mine = every;
+  if (o.name) mine = byName(apps(), o.name).app.installs;
+  else {
+    const { root } = findRoot(o.repo, true);
+    const here = every.filter((e) => path.resolve(e.root).toLowerCase() === root.toLowerCase());
+    if (here.length || o.elsewhere) mine = here;
+  }
+  if (o.mode === 'json') console.log(JSON.stringify({ installs: [...mine].reverse() }));
+  else {
+    console.log(mine.length ? historyLines(mine).join('\n') : 'No installs yet.');
+    const log = lastLog(mine); if (log) console.log(`\nThe last build's log: ${log}`);
+  }
+  process.exit(0);
+}
 
 if (o.cmd === 'run') {
   const gone = !fs.existsSync(o.repo);
@@ -38,10 +93,19 @@ if (o.cmd === 'run') {
   process.exit(0);
 }
 
-if (o.cmd === 'menu') {
-  const s0 = gitState(o.repo);
-  let s = s0, online = s0.git && s0.main.remote ? null : false;
-  let checking = null;
+if (o.cmd === 'menu' || o.cmd === 'list') {
+  // Outside a repo there is nothing to install, so show what's installed. New terminals open in the home folder, whatever is in it.
+  const nowhere = !o.elsewhere && !o.path && !o.recipe && (path.resolve(o.repo).toLowerCase() === os.homedir().toLowerCase() || chooseApp(findRoot(o.repo, true).root, o).code === EXIT.noProject);
+  let fromList = o.cmd === 'list' || (nowhere && apps().length > 0);
+  o.cmd = 'menu';
+  let s0, s, online, checking;
+  const open = () => { s0 = s = gitState(o.repo); online = s0.git && s0.main.remote ? null : false; checking = null; };
+  const back = async () => {
+    const a = await pickApp();
+    if (!a) { if (!apps().length) console.log(`\n  ${noApps}\n`); process.exit(EXIT.stopped); }
+    o.repo = a.root; o.path = a.path; open();
+  };
+  if (fromList) await back(); else open();
   for (;;) {
     let target = chooseApp(s.root, o);
     if (target.choices) {
@@ -51,11 +115,14 @@ if (o.cmd === 'menu') {
       const c = target.choices[Number(picked)]; o.path = c.path; if (c.ready) o.recipe = c.recipe; target = chooseApp(s.root, o);
     }
     const built = target.recipe?.leavesFile ? target.recipe.artifact(target.ctx) : null;
-    const info = { app: target.app, ready: !target.error, problem: target.error, recipe: target.recipe?.id, kind: target.app?.kind, hasBuild: built && `built ${ago(built.mtime)}`,
+    const mine = target.error ? null : apps().find((a) => a.installs.length && a.name === target.recipe.meta(target.ctx).name && a.installs.some((e) => path.resolve(e.root).toLowerCase() === s.root.toLowerCase()));
+    const info = { past: mine && `${mine.installs.length}, the last ${when(mine.last.at)}`, app: target.app, ready: !target.error, problem: target.error, recipe: target.recipe?.id, kind: target.app?.kind, hasBuild: built && `built ${ago(built.mtime)}`,
       runs: !!target.recipe?.start, installed: !target.error && installState(target, s.root).installed, published: target.app?.kind === 'site' ? publishing(s.root, path.join(s.root, target.app.path)) : null,
       name: target.error ? path.basename(s.root) : target.recipe.meta(target.ctx).name };
     const id = await choose(() => menuView(s, online, info), online === null ? async (redraw) => { online = await (checking ??= checkForUpdates(s0)); s = gitState(o.repo); redraw(); } : null);
+    if (id === 'quit' && fromList) { await back(); continue; }
     if (id === 'quit') process.exit(target.error ? target.code : EXIT.stopped);
+    if (id === 'history') { const log = lastLog(mine.installs); console.log('\n' + historyLines(mine.installs).slice(0, 20).map((l) => `  ${l}`).join('\n') + (log ? `\n\n  The last build's log: ${log}` : '')); continue; }
     if (id === 'plan') { console.log('\n' + planText(makePlan({ root: s.root }, target, { ...o, here: true })).join('\n')); continue; }
     if (id === 'uninstall') { o.cmd = 'uninstall'; o.repo = s.root; break; }
     if (id === 'latest') await checking; // two fetches at once would trip over each other
@@ -76,7 +143,7 @@ if (o.cmd === 'uninstall') {
     const id = await choose(() => ({ at: 0, title: `Uninstall ${name}?`, lines: ["This folder and the app's data stay where they are."], items: [{ id: 'quit', label: 'Keep it', detail: '' }, { id: 'yes', label: 'Uninstall it', detail: '' }] }));
     if (id !== 'yes') process.exit(EXIT.stopped);
   }
-  r ||= await uninstall(target, root);
+  r ||= await uninstall(target, root, recordUninstall);
   if (o.mode === 'json') console.log(JSON.stringify({ event: 'result', ...r }));
   else (r.ok ? console.log : console.error)(o.interactive ? `\n  ${r.message}\n` : `result ${r.ok ? 'ok' : 'failed'} code=${r.code}: ${r.message}`);
   if (!r.ok && o.interactive) { console.error('  Press Enter to close.'); await new Promise((ok) => { process.stdin.resume(); process.stdin.once('data', ok); }); }
