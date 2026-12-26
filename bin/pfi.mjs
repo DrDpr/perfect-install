@@ -18,7 +18,10 @@ import { ping } from '../lib/ping.mjs';
 import { init } from '../lib/init.mjs';
 import { installState, uninstall } from '../lib/uninstall.mjs';
 import { temporary, cantKeep, keep, keepPath } from '../lib/keep.mjs';
-import { apps, readHistory, newCommits, listRows, historyLines, lastLog, statusOf, byName, when, recordUninstall } from '../lib/history.mjs';
+import { appBrowser, relaunchHidden, logOf, canWindow, offerWindow, wantsWindow } from '../lib/window.mjs';
+import { shortcutPath } from '../lib/shortcut.mjs';
+import { parseAddress, download } from '../lib/download.mjs';
+import { apps, installedElsewhere, readHistory, newCommits, listRows, historyLines, lastLog, statusOf, byName, when, recordUninstall } from '../lib/history.mjs';
 import { clean } from '../lib/plan.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -27,6 +30,21 @@ const p = parseArgs(process.argv.slice(2));
 if (p.error) { console.error(p.error + '\n\n' + HELP); process.exit(p.code ?? EXIT.usage); }
 const o = p.opts;
 if (o.help) { console.log(HELP); process.exit(0); }
+
+// A GitHub address stands for a folder with that repo in it, downloaded if it isn't here yet.
+const address = o.name && ['install', 'try', 'plan'].includes(o.cmd) ? parseAddress(o.name) : null;
+if (address) {
+  const json = o.mode === 'json';
+  const got = address.error ? address : await download(address, apps().filter((a) => a.folder).map((a) => a.root), { say: json ? undefined : console.error, progress: o.interactive ? process.stderr : null });
+  if (got.error) {
+    const code = address.error ? EXIT.usage : EXIT.noDownload;
+    if (json) console.log(JSON.stringify({ event: 'result', ok: false, code, message: got.error })); else console.error(got.error);
+    process.exit(code);
+  }
+  if (got.fresh && json && o.cmd !== 'plan') console.log(JSON.stringify({ event: 'downloaded', from: address.url, to: got.root }));
+  if (got.fresh && !json) process.on('exit', (c) => { if (c) console.error(`The downloaded code is still in ${got.root}`); });
+  o.repo = got.root; o.elsewhere = true; o.name = null;
+}
 
 // An app's name stands for the repo it was installed from.
 if (o.name) {
@@ -84,11 +102,19 @@ if (o.cmd === 'run') {
   const gone = !fs.existsSync(o.repo);
   const { root } = gone ? { root: o.repo } : findRoot(o.repo, true);
   const target = gone ? { code: EXIT.noProject, error: `The folder this app runs from is gone: ${o.repo}\nPut it back, or delete this Start menu entry and install the app again.` } : chooseApp(root, o);
-  const stop = async (m, code) => { console.error(m); if (process.stdin.isTTY) { console.error('Press Enter to close.'); await new Promise((r) => process.stdin.once('data', r)); } process.exit(code); };
+  const window = !!o.window && !!appBrowser() && (!!target.error || canWindow(target)), dir = target.ctx?.appDir || root;
+  // The Start menu gives every program a terminal window. Continue without one.
+  const hidden = window && !!process.env.PFI_HIDDEN;
+  if (window && !hidden) { relaunchHidden(dir); process.exit(0); }
+  delete process.env.PFI_HIDDEN; // not for the app
+  if (hidden) console.log(`\n--- ${new Date().toISOString()}`);
+  const stop = async (m, code) => { console.error(m); if (hidden) { ping(o.ping, `${target.ctx?.name || path.basename(root)} couldn't start`, m.trim(), { bad: true, log: logOf(dir) }); process.exit(code); } if (process.stdin.isTTY) { console.error('Press Enter to close.'); await new Promise((r) => process.stdin.once('data', r)); } process.exit(code); };
   if (target.error) await stop(target.error, target.code);
+  if (target.recipe.id === 'node-cli') await stop(`This is a command. Run ${target.ctx.commands[0]} in a terminal.`, EXIT.usage);
   if (!target.recipe.start) await stop('This app has its own installer. Open it from the Start menu.', EXIT.usage);
   if (isAllowed(root, allowKey(target)) !== 'yes' && !o.yes) await stop('This repo, or the way it starts, has changed since you allowed it. Install it again to check it.', EXIT.notAllowed);
-  const code = await start(target);
+  const code = await start(target, { json: o.mode === 'json', window, hidden });
+  if (typeof code === 'string') await stop(code, EXIT.failed);
   if (code) await stop(`\n${target.ctx.name} stopped with an error (${code}).`, EXIT.failed);
   process.exit(0);
 }
@@ -116,14 +142,22 @@ if (o.cmd === 'menu' || o.cmd === 'list') {
     }
     const built = target.recipe?.leavesFile ? target.recipe.artifact(target.ctx) : null;
     const mine = target.error ? null : apps().find((a) => a.installs.length && a.name === target.recipe.meta(target.ctx).name && a.installs.some((e) => path.resolve(e.root).toLowerCase() === s.root.toLowerCase()));
-    const info = { past: mine && `${mine.installs.length}, the last ${when(mine.last.at)}`, app: target.app, ready: !target.error, problem: target.error, recipe: target.recipe?.id, kind: target.app?.kind, hasBuild: built && `built ${ago(built.mtime)}`,
-      runs: !!target.recipe?.start, installed: !target.error && installState(target, s.root).installed, published: target.app?.kind === 'site' ? publishing(s.root, path.join(s.root, target.app.path)) : null,
+    const has = !target.error && installState(target, s.root).installed;
+    const info = { window: has && offerWindow(target) ? wantsWindow({}, target) : null, past: mine && `${mine.installs.length}, the last ${when(mine.last.at)}`, app: target.app, ready: !target.error, problem: target.error, recipe: target.recipe?.id, kind: target.app?.kind, hasBuild: built && `built ${ago(built.mtime)}`,
+      runs: !!target.recipe?.start, installed: has, published: target.app?.kind === 'site' ? publishing(s.root, path.join(s.root, target.app.path)) : null,
       name: target.error ? path.basename(s.root) : target.recipe.meta(target.ctx).name };
     const id = await choose(() => menuView(s, online, info), online === null ? async (redraw) => { online = await (checking ??= checkForUpdates(s0)); s = gitState(o.repo); redraw(); } : null);
     if (id === 'quit' && fromList) { await back(); continue; }
     if (id === 'quit') process.exit(target.error ? target.code : EXIT.stopped);
     if (id === 'history') { const log = lastLog(mine.installs); console.log('\n' + historyLines(mine.installs).slice(0, 20).map((l) => `  ${l}`).join('\n') + (log ? `\n\n  The last build's log: ${log}` : '')); continue; }
     if (id === 'plan') { console.log('\n' + planText(makePlan({ root: s.root }, target, { ...o, here: true })).join('\n')); continue; }
+    if (id === 'window') {
+      target.ctx.window = !info.window;
+      await target.recipe.place(target.ctx);
+      const done = fs.existsSync(shortcutPath(target.ctx.name)) && wantsWindow({}, target) === target.ctx.window;
+      console.log(`\n  ${!done ? "The Start menu entry couldn't be changed." : target.ctx.window ? `${info.name} opens in its own window from now on. It keeps its own data there, so what you saved in your browser stays in your browser.` : `${info.name} opens in your browser from now on.`}`);
+      continue;
+    }
     if (id === 'uninstall') { o.cmd = 'uninstall'; o.repo = s.root; break; }
     if (id === 'latest') await checking; // two fetches at once would trip over each other
     if (id === 'web') { openUrl(info.published.url); process.exit(0); }
@@ -154,7 +188,14 @@ if (o.cmd === 'uninstall') {
 if (['install', 'menu'].includes(o.cmd) && !o.status) {
   const place = findRoot(o.repo, o.here);
   const target = place.error ? null : chooseApp(place.root, o);
-  const temp = target?.recipe?.start && temporary(place.root);
+  const other = target && !target.error && o.interactive && !o.replace ? installedElsewhere(target, place.root) : null;
+  if (other) {
+    const name = target.recipe.meta(target.ctx).name;
+    const id = await choose(() => ({ at: 0, title: `Replace the ${name} you have?`, lines: [`It was installed from ${other}.`, `This would install it from ${place.root} instead.`], items: [{ id: 'quit', label: 'Keep the one I have', detail: '' }, { id: 'yes', label: 'Replace it', detail: '' }] }));
+    if (id !== 'yes') process.exit(EXIT.stopped);
+    o.replace = true;
+  }
+  const temp = target?.recipe?.fromRepo && temporary(place.root);
   if (temp && o.interactive && !o.keep && !o.yes && !installState(target, place.root).installed) {
     const off = cantKeep(place.root);
     const id = await choose(() => ({ at: off ? 1 : 0, title: target.ctx.name, lines: [`This app runs from its folder, which is in ${temp}. If you clean that out, the app stops working.`],
@@ -162,9 +203,16 @@ if (['install', 'menu'].includes(o.cmd) && !o.status) {
     if (id === 'quit') process.exit(EXIT.stopped);
     o.keep = id === 'keep';
   }
+  // Asked once: later installs keep the answer.
+  if (target && !target.error && o.interactive && !o.yes && o.window === null && target.cfg.window === undefined && offerWindow(target) && !installState(target, place.root).installed) {
+    const id = await choose(() => ({ at: 0, title: `How should ${target.ctx.name} open?`, lines: ['You can change this later in the menu.'],
+      items: [{ id: 'window', label: 'In its own window', detail: 'like a desktop app' }, { id: 'browser', label: 'In your browser', detail: 'with a terminal window that runs it' }, { id: 'quit', label: 'Close', detail: '' }] }));
+    if (id === 'quit') process.exit(EXIT.stopped);
+    o.window = id === 'window';
+  }
   if (o.keep && !place.error && !target.error) {
     const fail = (code, message) => { if (o.mode === 'json') console.log(JSON.stringify({ event: 'result', ok: false, code, message })); else console.error(message); process.exit(code); };
-    if (!target.recipe.start) fail(EXIT.usage, 'This app has its own installer, so it doesn\'t need --keep.');
+    if (!target.recipe.fromRepo) fail(EXIT.usage, 'This app has its own installer, so it doesn\'t need --keep.');
     if (target.recipe.isRunning(target.recipe.meta(target.ctx), target.ctx)) fail(EXIT.appRunning, `${target.ctx.name} is open; nothing was copied. Close it, then try again.`);
     if (o.mode !== 'json') console.log(`Copying to ${keepPath(place.root)}`);
     try { o.repo = await keep(place.root); } catch (e) { fail(EXIT.usage, `The folder couldn't be copied; nothing was installed. ${e.message}`); }
@@ -208,6 +256,9 @@ if (o.mode === 'tui') {
 }
 if (o.cmd === 'try' && code === EXIT.installed) {
   process.removeAllListeners('SIGINT'); // Ctrl+C stops the app now
-  code = await start(chooseApp(findRoot(o.repo, true).root, o), { json: o.mode === 'json' }) ? EXIT.failed : 0;
+  const target = chooseApp(findRoot(o.repo, true).root, o);
+  const r = await start(target, { json: o.mode === 'json', window: !!o.window && canWindow(target) && !!appBrowser() });
+  if (typeof r === 'string') console.error(r);
+  code = r ? EXIT.failed : 0;
 }
 process.exit(code);

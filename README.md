@@ -1,3 +1,5 @@
+<img src="assets/icon.svg" width="56" alt="">
+
 # perfect-install
 
 Installs an app from its repo, so you don't need to know the build steps or ask an agent to do it.
@@ -6,7 +8,7 @@ Run `pfi` in the repo's folder. It works out what the project is, gets the lates
 
 ![The pfi menu in the Excalidraw repo](documentation/images/menu.png)
 
-This is an early version, for Windows only. It installs Tauri, Node, Python and Android apps. Android hasn't been tried on a real phone yet. It's MIT licensed, so you and your coding agent can change it to fit.
+This is an early version, for Windows only. It installs Tauri, Node, Python and Android apps, and Node command-line tools. Android hasn't been tried on a real phone yet. It's MIT licensed, so you and your coding agent can change it to fit.
 
 ## Install
 
@@ -18,7 +20,7 @@ cd perfect-install
 npm link
 ```
 
-`npm link` adds the `pfi` command.
+`npm link` adds the `pfi` command. Run `pfi install` in the same folder to add it to the Start menu and your app list too. After that, `pfi install pfi` updates it.
 
 ## What you can do with it
 
@@ -26,9 +28,11 @@ npm link
 | :--- | :--- |
 | Get the latest version of an app you build | `pfi install` |
 | Try a pull request you've checked out | `pfi --here` |
-| Install a repo you just found | `pfi` |
+| Install a repo from GitHub | `pfi install owner/repo` |
+| Install a repo you've downloaded | `pfi` |
 | See your installed apps and which have new commits | `pfi list` |
 | Get an app's latest version from any folder | `pfi install excalidraw` |
+| Open a web app in its own window | `pfi install --window` |
 | Try an app without installing it | `pfi try` |
 | See every command before it runs | `pfi plan` |
 | Let people install your repo with a double-click | `pfi init --portable` |

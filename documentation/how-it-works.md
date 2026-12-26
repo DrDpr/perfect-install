@@ -87,7 +87,7 @@ Desktop apps choose their own folder, so this doesn't apply to them.
 
 `pfi uninstall`, or **Uninstall it** in the menu, undoes an install:
 
-- **Node and Python apps:** removes the Start menu entry.
+- **Node and Python apps:** removes the Start menu entry and its icon.
 - **Desktop apps:** runs the app's own uninstaller. If the app was installed for everyone, Windows asks for permission.
 - **Android apps:** uninstall them on the phone.
 

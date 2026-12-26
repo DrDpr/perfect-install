@@ -9,6 +9,10 @@ A good order for a repo you don't know:
 3. Show the plan to the person you're working for.
 4. `pfi install --yes --json`: allow the repo and install. Only pass `--yes` with their agreement.
 
+`install`, `try` and `plan` also take a GitHub address, such as `pfi plan owner/repo --json`. If the repo isn't on this PC yet, `pfi` downloads it to the person's `Apps` folder, or to `owner-repo` there if the name is taken. Downloading runs none of its code. The folder stays, even if the install stops.
+
+If the same app was installed from another repo's folder, `pfi` exits with code 15 and changes nothing. `--replace` replaces it; only pass it with the person's agreement.
+
 If the app is open, `pfi` exits with code 10. To wait for it to close, pass `--wait`, or `--wait 60` for up to 60 seconds.
 
 To run a Node or Python app without installing it, use `pfi try --yes --json`. It keeps running until the app stops, and prints an `open` event with the address.
@@ -39,6 +43,8 @@ If the repo is in Downloads or a temporary folder, a Node or Python app stops wo
 | 11 | Stopped by the user |
 | 12 | The repo hasn't been allowed yet |
 | 13 | A program or device it needs is missing |
+| 14 | The repo couldn't be downloaded |
+| 15 | The app is already installed from another folder |
 
 ## JSON lines
 
@@ -48,6 +54,7 @@ An install prints one object per line, each with an `event`:
 | :--- | :--- |
 | `step` | `step` (`locate`, `pull`, `allow`, `packages`, `build`, `wait`, `install`), `status` (`start`, `ok`, `skip`, `wait`, `fail`), `detail` |
 | `app` | `name`, `version`, `exe`, `commit` and more |
+| `downloaded` | `from` and `to`, when `pfi install` or `pfi try` downloads a repo |
 | `copied` | `from` and `to`, with `--keep` |
 | `log` | `line` of build output, with `--verbose` |
 | `open` | `url` the app is on, with `pfi try` or `pfi run` |

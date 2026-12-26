@@ -29,7 +29,7 @@ const SHAPES = [ // name, files, kind, framework, recipe
   ['Vite site', { 'package.json': { devDependencies: { vite: '1' } } }, 'site', 'Vite', 'node-web'],
   ['GitHub Pages site with a preview server', { 'package.json': { scripts: { start: 'node s.js' }, devDependencies: { 'gh-pages': '1' } }, 's.js': SERVE }, 'site', null, 'node-web'],
   ['plain web page', { 'index.html': '' }, 'site', null, 'node-web'],
-  ['command-line tool tested with Vite', { 'package.json': { bin: 'x.js', devDependencies: { vite: '1' } } }, 'cli', null, null],
+  ['command-line tool tested with Vite', { 'package.json': { bin: 'x.js', devDependencies: { vite: '1' } } }, 'cli', null, 'node-cli'],
   ['Node library', { 'package.json': { exports: './x.js' } }, 'library', null, null],
   ['Unity package', { 'package.json': { unity: '2022.3' } }, 'library', 'Unity package', null],
   ['Flask server', { 'requirements.txt': 'requests\nFlask>=3\n', 'app.py': '' }, 'server', 'Flask', 'python'],

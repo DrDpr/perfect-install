@@ -2,16 +2,16 @@
 
 [PrismarineJS/flying-squid](https://github.com/PrismarineJS/flying-squid), a Minecraft server written in Node. Run on 2026-12-24.
 
-The repo describes itself as a command, so at first `pfi` won't install it:
+The repo describes itself as a command, so on its own `pfi` would only add that command to your terminals:
 
 ```
 > pfi detect
 Command-line tool (Node.js)
   package.json:13  adds a command
-  pfi can't install this yet.
+  pfi can install this.
 ```
 
-Say how it starts, in `.perfect-install.json`:
+To open the server from the Start menu instead, say how it starts, in `.perfect-install.json`:
 
 ```json
 { "start": "node app.js" }

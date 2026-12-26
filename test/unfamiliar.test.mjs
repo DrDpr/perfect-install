@@ -65,9 +65,9 @@ test("no clear way to start it: the first look says so, and a saved start settle
   assert.match(report(sniff(files)).join('\n'), /can't tell how to start this/);
   assert.equal(sniff({ ...files, '.perfect-install.json': { start: 'python a.py' } }).app.ready, true);
 });
-test('a saved start makes a Node command something pfi can install', () => {
+test('a saved start turns a Node command into an app that keeps running', () => {
   const files = { 'package.json': { name: 'squid', bin: 'app.js' }, 'app.js': '', 'src/index.js': '' };
-  assert.equal(sniff(files).app.ready, false);
+  assert.equal(sniff(files).app.recipe, 'node-cli');
   const d = repo({ ...files, '.perfect-install.json': { start: 'node app.js' } });
   assert.match(report(detect(d, { checkRuntimes: false })).join('\n'), /pfi can install this/);
   const c = chooseApp(d, {});

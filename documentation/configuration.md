@@ -19,6 +19,8 @@ Every setting is optional.
 | `path` | The app's folder, when the repo has more than one app |
 | `build` | A build command to use instead of the recipe's |
 | `start` | The command that starts a Node or Python app. It also lets `pfi` install a Node command-line tool that keeps running, such as a [game server](examples/flying-squid.md) |
+| `open` | For a Node command-line tool with a screen of its own: adds a Start menu entry that opens it in a terminal window, with this text after the command. `pfi` uses `"list"` to open your apps. |
+| `window` | `true` opens a website or server in its own window, `false` in the browser. `pfi` then doesn't ask. `--window`, `--browser` and what the person chose before come first. |
 | `notes` | What `pfi init` found, for people to read. `pfi` ignores it. |
 
 ```json
