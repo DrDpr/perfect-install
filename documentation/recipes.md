@@ -18,6 +18,12 @@ The entry uses the app's own icon: the one its web page links to, or a file such
 
 Command-line tools run from the repo too. `pfi` uses npm to link each command to the folder, so an edit there takes effect at once. It runs the repo's build only when the command itself is built code, and it won't replace a command that belongs to another program. If a tool has a screen of its own, the `open` [setting](configuration.md) also gives it a Start menu entry.
 
+If `pfi` can't tell how an app starts, set `start` in [`.perfect-install.json`](configuration.md).
+
+`pfi detect` also recognizes other kinds, such as Electron, .NET, Java, Go and Rust projects, which have no recipe yet.
+
+`pfi` picks the recipe for you. To choose one yourself, use `--recipe <id>` or set it in [`.perfect-install.json`](configuration.md).
+
 ## A window of its own
 
 A website or server can open in its own window, with no terminal and no browser tabs. `pfi` asks the first time you install one. To choose without being asked, pass `--window` or `--browser`; to change it later, use the menu.
@@ -27,12 +33,6 @@ A website or server can open in its own window, with no terminal and no browser 
 - The window keeps its own data. Anything the app saved in your browser, such as a sign-in, stays there, and the window starts empty.
 - A Vite app that doesn't set a port gets one of its own, so that it finds its saved data each time. Moving the repo's folder changes that, and the window then starts empty.
 - If the app can't start, a notification says so and links to its log.
-
-If `pfi` can't tell how an app starts, set `start` in [`.perfect-install.json`](configuration.md).
-
-`pfi detect` also recognizes other kinds, such as Electron, .NET, Java, Go and Rust projects, which have no recipe yet.
-
-`pfi` picks the recipe for you. To choose one yourself, use `--recipe <id>` or set it in [`.perfect-install.json`](configuration.md).
 
 ## Teaching it more
 

@@ -17,7 +17,7 @@ function world() {
   const pfi = (cwd, ...a) => spawnSync('node', [PFI, ...a], { cwd, encoding: 'utf8', env });
   return { d, env, put, pfi, lnk: (n) => path.join(d, 'start', 'perfect-install', `${n}.lnk`), has: (c) => fs.existsSync(path.join(npm, `${c}.cmd`)), run: (c, ...a) => spawnSync(`"${path.join(npm, `${c}.cmd`)}" ${a.join(' ')}`, { shell: true, cwd: d, encoding: 'utf8', env }).stdout.trim() };
 }
-const TOOL = { 'package.json': { name: '@me/greeter', version: '1.0.0', bin: { greet: 'g.js', 'greet-all': 'g.js' }, scripts: { build: 'exit 1', postinstall: 'exit 1', prepare: 'exit 1' } }, 'g.js': '#!/usr/bin/env node\nconsole.log("hello", process.argv.slice(2).join(" "));' };
+const TOOL = { 'package.json': { name: '@me/greeter', version: '1.0.0', bin: { greet: 'g.js', 'greet-all': 'g.js' }, scripts: { build: 'exit 1', postinstall: 'exit 1' } }, 'g.js': '#!/usr/bin/env node\nconsole.log("hello", process.argv.slice(2).join(" "));' };
 
 test('a tool gets its commands, is found by any of its names, and can be removed', () => {
   const w = world(), root = w.put('my tool', TOOL);
@@ -41,6 +41,12 @@ test('a command that is built gets built, and a failed build adds nothing', () =
   assert.equal(w.pfi(root, '--here', '--yes').status, 0); assert.equal(w.run('made'), '1');
   fs.writeFileSync(path.join(root, 'n.json'), '2'); assert.equal(w.pfi(root, '--here').status, 0); assert.equal(w.run('made'), '2', 'and built again next time');
   const bad = w.put('bad', { 'package.json': { name: 'bad', bin: 'dist/x.js', scripts: { build: 'exit 1' } } }); assert.equal(w.pfi(bad, '--here', '--yes').status, 5); assert.ok(!w.has('bad'));
+});
+test('a "prepare" script: older npm runs it, and then the plan says so', () => {
+  const w = world(), root = w.put('p', { 'package.json': { name: 'p', bin: 'p.js', scripts: { prepare: 'exit 1' } }, 'p.js': '#!/usr/bin/env node\nconsole.log("p")' });
+  const old = parseInt(spawnSync('npm -v', { shell: true, encoding: 'utf8' }).stdout, 10) < 11;
+  assert.deepEqual(JSON.parse(w.pfi(root, 'plan', '--json').stdout).steps.find((s) => s.step === 'install').sets_off, old ? [{ command: 'exit 1', from: 'package.json "prepare"' }] : undefined);
+  const i = w.pfi(root, '--here', '--yes'); assert.equal(i.status, old ? 7 : 0, i.stdout); if (old) { assert.match(i.stdout, /Its "prepare" script failed/); assert.ok(!w.has('p')); }
 });
 test("it never takes another program's command, and only removes its own", () => {
   const w = world(), a = w.put('a', TOOL), b = w.put('b', TOOL), c = w.put('c', { ...TOOL, 'package.json': { name: 'other', bin: { greet: 'g.js' } } });
